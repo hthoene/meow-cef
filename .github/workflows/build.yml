@@ -1,0 +1,73 @@
+name: Build
+run-name: CEF ${{ inputs.version || 'from the file VERSION' }} for ${{ inputs.platforms || 'all platforms' }}
+
+# Builds CEF and publishes each platform in the release of the version as soon as it is done.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version like 156.0.35+gee5e2fa+chromium-156.0.8078.149+meow.1, or empty for the one in the file VERSION
+      platforms:
+        description: Names from platforms.json with spaces between them, or empty for all
+      resume_run:
+        description: Only to continue another run after a mistake was corrected, its id. Works for one platform
+      resume_job:
+        description: The number of the last job there that left an artifact, for example 3 for tree-linux64-3
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build ${{ inputs.version }} ${{ inputs.platforms }}
+
+jobs:
+  start:
+    name: Start
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # The tag.
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+      platforms: ${{ steps.read.outputs.platforms }}
+    env:
+      BUILD_VERSION: ${{ inputs.version }}
+      PLATFORMS: ${{ inputs.platforms }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read what to build
+        id: read
+        run: |
+          version="${BUILD_VERSION:-$(cat VERSION)}"
+          platforms="$(jq --compact-output --arg names "$PLATFORMS" '
+            . as $all
+            | ($names | split(" ") | map(select(. != ""))) as $names
+            | (if $names == [] then keys_unsorted else $names end)
+            | map({ platform: ., runner: ($all[.] // error("unknown platform \(.)")) })
+          ' platforms.json)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
+      - run: scripts/publish.sh tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  build:
+    name: ${{ matrix.platform }}
+    needs: start
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.start.outputs.platforms) }}
+    permissions:
+      contents: write # The release.
+      actions: write # Deleting what the jobs have left.
+    uses: ./.github/workflows/platform.yml
+    with:
+      platform: ${{ matrix.platform }}
+      runner: ${{ matrix.runner }}
+      version: ${{ needs.start.outputs.version }}
+      resume_run: ${{ inputs.resume_run }}
+      resume_job: ${{ inputs.resume_job }}
