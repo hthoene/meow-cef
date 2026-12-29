@@ -1,0 +1,8 @@
+{
+  "windows64": "windows-2025",
+  "linux64": "ubuntu-24.04",
+  "macosarm64": "macos-26",
+  "macosx64": "macos-26",
+  "linuxarm64": "ubuntu-24.04",
+  "windowsarm64": "windows-2025"
+}

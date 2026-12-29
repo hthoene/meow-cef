@@ -1,0 +1,51 @@
+name: Watch
+
+# Starts a build once there is a newer official build of the same branch. A new branch may need another
+# Xcode or Windows SDK, so it is started by hand.
+
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: watch
+
+jobs:
+  watch:
+    name: Look for a newer version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # The file VERSION.
+      actions: write # Starting the build.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+      - name: Compare with the official builds
+        id: compare
+        run: |
+          current="$(sed 's/+meow\..*//' VERSION)"
+          curl -fsSL --retry 5 -o "$RUNNER_TEMP/index.json" https://cef-builds.spotifycdn.com/index.json
+          newest="$(jq --raw-output --arg branch "${current%%.*}." --argjson names "$(jq 'keys' platforms.json)" '
+            .[$names[]].versions[]
+            | select(.channel == "stable") | .cef_version | select(startswith($branch))
+          ' "$RUNNER_TEMP/index.json" | cat - <(echo "$current") | sort --version-sort | tail -n 1)"
+          echo "VERSION is $current, the newest is $newest"
+          if [ "$newest" != "$current" ]; then echo "newest=$newest" >> "$GITHUB_OUTPUT"; fi
+      - name: Start the build
+        if: steps.compare.outputs.newest != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEWEST: ${{ steps.compare.outputs.newest }}
+        run: |
+          echo "$NEWEST+meow.1" > VERSION
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit --message "Update to CEF $NEWEST" VERSION
+          git push origin HEAD:main
+          gh workflow run build.yml --ref main --raw-field "version=$NEWEST+meow.1"
